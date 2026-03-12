@@ -82,19 +82,17 @@ RUN osmedeus install base --preset --keep-setting
 
 # 安装所有安全工具（全量）
 # SAST工具
-RUN osmedeus install binary --name trivy --name semgrep --name kingfisher --name bearer --name gitleaks
+RUN osmedeus install binary --name trivy --name semgrep --name kingfisher --name bearer
 # 侦察工具
 RUN osmedeus install binary --name dnsx --name httpx --name puredns --name massdns --name ffuf --name amass \
-    --name subfinder --name naabu --name nuclei --name katana --name waybackurls --name gau --name unfurl
+    --name subfinder --name naabu --name nuclei --name katana --name gau
 # 端口扫描工具
 RUN osmedeus install binary --name naabu --name masscan --name nmap
-# Web扫描工具
-RUN osmedeus install binary --name gobuster --name dirsearch --name wfuzz --name sqlmap --name xsstrike
 # 其他辅助工具
-RUN osmedeus install binary --name jq --name yq --name htmlq --name parallel --name rush
+RUN osmedeus install binary --name jq
 
 # 安装Python依赖
-RUN pip install --no-cache-dir requests beautifulsoup4 lxml selenium playwright PyYAML python-dotenv \
+RUN pip install --no-cache-dir --break-system-packages requests beautifulsoup4 lxml selenium playwright PyYAML python-dotenv \
     && playwright install chromium
 
 # 验证安装
