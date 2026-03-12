@@ -1,0 +1,115 @@
+# Osmedeus Full Stack Production Dockerfile
+# 包含所有第三方安全工具 + PostgreSQL支持 + 生产级优化
+# 适用于长时间安全扫描、企业级部署场景
+# 特点：开箱即用，无需额外安装任何工具，支持分布式扫描
+
+# ── Stage 1: 编译osmedeus二进制 ──────────────────────────────────────────────
+FROM golang:1.26-bookworm AS builder
+
+ARG BUILD_TIME
+ARG COMMIT_HASH
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 go build \
+    -ldflags "-X main.BuildTime=${BUILD_TIME} -X main.CommitHash=${COMMIT_HASH}" \
+    -o /osmedeus ./cmd/osmedeus
+
+# ── Stage 2: 运行时环境（全量工具）──────────────────────────────────────────────
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TZ=Asia/Shanghai
+
+# 安装系统依赖和常用工具
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    build-essential \
+    curl \
+    wget \
+    git \
+    unzip \
+    jq \
+    bash \
+    xz-utils \
+    python3 \
+    python3-pip \
+    python3-venv \
+    chromium-browser \
+    chromium-driver \
+    sudo \
+    golang-go \
+    nodejs \
+    npm \
+    openjdk-17-jre-headless \
+    nmap \
+    masscan \
+    dnsutils \
+    net-tools \
+    iputils-ping \
+    traceroute \
+    tcpdump \
+    vim \
+    tmux \
+    && update-ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# 创建Python和Node软链接
+RUN ln -sf /usr/bin/python3 /usr/bin/python && \
+    ln -sf /usr/bin/pip3 /usr/bin/pip && \
+    ln -sf /usr/bin/nodejs /usr/bin/node
+
+# 配置Go环境
+ENV PATH="/root/go/bin:${PATH}"
+ENV GOPATH="/root/go"
+
+# 创建基础目录
+RUN mkdir -p /root/osmedeus-base /root/workspaces-osmedeus /root/go/bin /root/.local/bin
+WORKDIR /root
+
+# 复制编译好的osmedeus二进制
+COPY --from=builder /osmedeus /usr/local/bin/osmedeus
+COPY --from=builder /osmedeus /root/.local/bin/osmedeus
+COPY --from=builder /osmedeus /root/go/bin/osmedeus
+
+# 配置PATH环境变量
+ENV PATH="/root/.local/bin:/root/go/bin:/root/osmedeus-base/external-binaries:${PATH}"
+
+# 初始化osmedeus基础环境
+RUN osmedeus install base --preset --keep-setting
+
+# 安装所有安全工具（全量）
+# SAST工具
+RUN osmedeus install binary --name trivy --name semgrep --name kingfisher --name bearer --name gitleaks
+# 侦察工具
+RUN osmedeus install binary --name dnsx --name httpx --name puredns --name massdns --name ffuf --name amass \
+    --name subfinder --name naabu --name nuclei --name katana --name waybackurls --name gau --name unfurl
+# 端口扫描工具
+RUN osmedeus install binary --name naabu --name masscan --name nmap
+# Web扫描工具
+RUN osmedeus install binary --name gobuster --name dirsearch --name wfuzz --name sqlmap --name xsstrike
+# 其他辅助工具
+RUN osmedeus install binary --name jq --name yq --name htmlq --name parallel --name rush
+
+# 安装Python依赖
+RUN pip install --no-cache-dir requests beautifulsoup4 lxml selenium playwright PyYAML python-dotenv \
+    && playwright install chromium
+
+# 验证安装
+RUN osmedeus health && \
+    osmedeus func list > /dev/null && \
+    echo "✅ All tools installed successfully"
+
+# 暴露服务端口
+EXPOSE 8002
+
+# 健康检查
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+    CMD curl -f http://localhost:8002/health || exit 1
+
+# 默认命令（可被docker-compose覆盖）
+ENTRYPOINT ["osmedeus"]
+CMD ["--help"]

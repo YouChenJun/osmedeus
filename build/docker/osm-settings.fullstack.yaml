@@ -1,0 +1,160 @@
+# Osmedeus Full Stack Production Configuration
+# 全栈生产环境配置文件
+# 配套docker-compose.fullstack.yaml使用
+
+# 基础配置
+base:
+  # 工作空间根目录
+  workspaces_dir: "/root/workspaces-osmedeus"
+  # 基础安装目录
+  base_dir: "/root/osmedeus-base"
+  # 临时文件目录
+  tmp_dir: "/tmp/osmedeus"
+  # 并发限制
+  default_concurrency: 10
+  # 每个目标最大超时时间（7天，支持长时间扫描）
+  default_timeout: "168h"
+  # 启用调试日志
+  debug: false
+
+# 数据库配置 - PostgreSQL
+database:
+  # 数据库类型：sqlite | postgres
+  type: "postgres"
+  # PostgreSQL连接信息
+  postgres:
+    host: "postgres"
+    port: 5432
+    user: "osmedeus"
+    password: "${POSTGRES_PASSWORD}"  # 环境变量注入
+    database: "osmedeus"
+    ssl_mode: "disable"
+    max_open_conns: 100
+    max_idle_conns: 20
+    conn_max_lifetime: "1h"
+  # SQLite配置（备用）
+  sqlite:
+    path: "/root/osmedeus-base/osmedeus.db"
+
+# Redis配置 - 分布式队列和缓存
+redis:
+  enabled: true
+  url: "redis://:${REDIS_PASSWORD}@redis:6379/0"  # 环境变量注入密码
+  pool_size: 100
+  min_idle_conns: 10
+  dial_timeout: "5s"
+  read_timeout: "3s"
+  write_timeout: "3s"
+
+# 服务器配置
+server:
+  host: "0.0.0.0"
+  port: 8002
+  # API访问前缀
+  api_prefix: "/osm/api"
+  # JWT密钥，生产环境请修改为随机字符串
+  jwt_secret: "your-super-secret-jwt-key-change-this-in-production"
+  # 管理员凭证
+  admin_username: "admin"
+  admin_password: "osmedeus"  # 生产环境请修改
+  # CORS配置
+  cors:
+    enabled: true
+    allowed_origins: ["*"]
+    allowed_methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+    allowed_headers: ["*"]
+  # 最大上传文件大小（100MB）
+  max_upload_size: 104857600
+  # 启用HTTPS
+  tls:
+    enabled: false
+    cert_file: ""
+    key_file: ""
+
+# 执行器配置
+executor:
+  # 最大并行步骤数
+  max_parallel_steps: 10
+  # 步骤默认超时（24小时）
+  default_step_timeout: "24h"
+  # 命令执行配置
+  runner:
+    # 默认运行时：host | docker | ssh
+    default_runner: "host"
+    # Docker运行时配置
+    docker:
+      default_image: "ubuntu:22.04"
+      network_mode: "host"
+      privileged: false
+    # 资源限制
+    resources:
+      max_cpu_percent: 80
+      max_memory_percent: 85
+
+# 分布式扫描配置
+distributed:
+  # 节点角色：master | worker | all
+  role: "all"
+  # Master节点地址（worker节点需要配置）
+  master_url: "http://server:8002"
+  # 节点标签，用于任务调度
+  tags: ["fullstack", "all-tools"]
+  # 心跳间隔
+  heartbeat_interval: "10s"
+  # 任务拉取间隔
+  task_pull_interval: "5s"
+
+# 代理配置
+proxy:
+  # 全局HTTP代理
+  http_proxy: ""
+  https_proxy: ""
+  no_proxy: "localhost,127.0.0.1,postgres,redis,server,worker"
+
+# 工具路径配置
+tools:
+  # 自定义工具路径，不需要修改，已经内置在镜像中
+  paths: {}
+  # 工具并发限制
+  concurrency:
+    nmap: 1
+    masscan: 1
+    nuclei: 5
+    httpx: 20
+
+# 日志配置
+logging:
+  # 日志级别：debug | info | warn | error
+  level: "info"
+  # 日志文件路径
+  file_path: "/root/osmedeus-base/logs/osmedeus.log"
+  # 日志保留天数
+  max_age: 30
+  # 最大日志文件大小（MB）
+  max_size: 100
+  # 最大备份文件数
+  max_backups: 10
+  # 启用JSON格式日志
+  json_format: false
+
+# 功能开关
+features:
+  # 启用LLM agent功能
+  enable_agent: true
+  # 启用ACP agent功能
+  enable_acp_agent: true
+  # 启用云功能
+  enable_cloud: false
+  # 启用Web UI
+  enable_ui: true
+  # 启用API文档
+  enable_docs: true
+  # 启用Telemetry（匿名使用统计）
+  enable_telemetry: false
+
+# 扫描结果导出配置
+export:
+  # 自动导出路径
+  auto_export_path: "/root/workspaces-osmedeus/exports"
+  # 支持的导出格式
+  formats: ["json", "csv", "html", "pdf", "sarif"]

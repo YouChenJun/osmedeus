@@ -1,0 +1,191 @@
+version: '3.8'
+
+# Osmedeus 全栈生产环境部署配置
+# ==========================================
+# 特性：
+# 1. PostgreSQL作为持久化数据库
+# 2. Redis作为分布式消息队列
+# 3. 全量安全工具内置，开箱即用
+# 4. 支持分布式扫描，可横向扩展worker节点
+# 5. 数据持久化存储，重启不丢失数据
+# 6. 生产级健康检查和日志轮转
+#
+# 使用方法：
+# 1. 复制.env.example到.env并配置密码等敏感信息
+# 2. 启动服务：
+#    docker-compose -f build/docker/docker-compose.fullstack.yaml up -d
+# 3. 扩展worker节点：
+#    docker-compose -f build/docker/docker-compose.fullstack.yaml up -d --scale worker=5
+# 4. 查看日志：
+#    docker-compose -f build/docker/docker-compose.fullstack.yaml logs -f server
+# 5. 停止服务：
+#    docker-compose -f build/docker/docker-compose.fullstack.yaml down
+#
+# 首次启动建议：
+# 1. 先启动数据库和缓存：
+#    docker-compose -f build/docker/docker-compose.fullstack.yaml up -d postgres redis
+# 2. 等待服务健康检查通过后再启动主服务：
+#    docker-compose -f build/docker/docker-compose.fullstack.yaml up -d
+
+services:
+  # PostgreSQL - 主数据库，存储所有持久化数据
+  postgres:
+    image: postgres:16-alpine
+    container_name: osmedeus-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-osmedeus}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-osmedeus}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-osmedeus} -d ${POSTGRES_DB:-osmedeus}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - osmedeus-network
+    shm_size: 1G  # PostgreSQL需要足够的共享内存
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Redis - 分布式任务队列和缓存
+  redis:
+    image: redis:7-alpine
+    container_name: osmedeus-redis
+    restart: unless-stopped
+    command: >
+      redis-server
+      --appendonly yes
+      --maxmemory 1G
+      --maxmemory-policy allkeys-lru
+      ${REDIS_PASSWORD:+--requirepass ${REDIS_PASSWORD}}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - osmedeus-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Master节点 - API服务和任务协调中心
+  server:
+    build:
+      context: ../..
+      dockerfile: build/docker/Dockerfile.fullstack
+      args:
+        BUILD_TIME: ${BUILD_TIME:-}
+        COMMIT_HASH: ${COMMIT_HASH:-}
+    image: osmedeus:fullstack
+    container_name: osmedeus-server
+    restart: unless-stopped
+    ports:
+      - "${OSM_SERVER_PORT:-8002}:8002"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+    volumes:
+      - osmedeus-data:/root/osmedeus-base
+      - workspaces:/root/workspaces-osmedeus
+      - ./osm-settings.fullstack.yaml:/root/osmedeus-base/osm-settings.yaml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["serve", "--master", "--host", "0.0.0.0", "--port", "8002"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s  # 首次启动需要初始化数据库，给足够时间
+      retries: 3
+    networks:
+      - osmedeus-network
+    ulimits:
+      nproc: 65535
+      nofile:
+        soft: 65535
+        hard: 65535
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  # Worker节点 - 执行扫描任务，可横向扩展
+  worker:
+    build:
+      context: ../..
+      dockerfile: build/docker/Dockerfile.fullstack
+    image: osmedeus:fullstack
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+    volumes:
+      - osmedeus-data:/root/osmedeus-base
+      - workspaces:/root/workspaces-osmedeus
+      - ./osm-settings.fullstack.yaml:/root/osmedeus-base/osm-settings.yaml:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+      server:
+        condition: service_healthy
+    command: ["worker", "join", "--redis-url", "redis://${REDIS_PASSWORD:+:${REDIS_PASSWORD}@}redis:6379"]
+    deploy:
+      replicas: ${WORKER_REPLICAS:-3}  # 默认启动3个worker节点
+      resources:
+        limits:
+          cpus: '4'  # 每个worker最多使用4核CPU
+          memory: 8G  # 每个worker最多使用8GB内存（扫描工具需要较多内存）
+        reservations:
+          cpus: '1'
+          memory: 2G
+    networks:
+      - osmedeus-network
+    ulimits:
+      nproc: 65535
+      nofile:
+        soft: 65535
+        hard: 65535
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+# 持久化卷
+volumes:
+  postgres-data:
+    driver: local
+    name: osmedeus-postgres-data
+  redis-data:
+    driver: local
+    name: osmedeus-redis-data
+  osmedeus-data:
+    driver: local
+    name: osmedeus-app-data
+  workspaces:
+    driver: local
+    name: osmedeus-workspaces
+
+# 内部网络
+networks:
+  osmedeus-network:
+    driver: bridge
+    name: osmedeus-network
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16  # 自定义网段避免冲突
