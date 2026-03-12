@@ -22,6 +22,10 @@ $: # $匹配所有tag推送事件（tag不属于具体分支，使用兜底匹�
 
         - name: 构建Docker镜像
           script: |
+            # 显式使用bash执行
+            #!/bin/bash
+            set -e
+
             BUILD_TIME=$(date +%Y-%m-%dT%H:%M:%S%z)
             COMMIT_HASH=$(git rev-parse --short HEAD)
 
@@ -30,26 +34,30 @@ $: # $匹配所有tag推送事件（tag不属于具体分支，使用兜底匹�
             echo "CNB_REPO_SLUG_LOWERCASE: ${CNB_REPO_SLUG_LOWERCASE}"
             echo "CNB_DOCKER_REGISTRY: ${CNB_DOCKER_REGISTRY}"
 
-            # 初始化必选标签（latest + commit哈希）
-            tags=(
-              "${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest"
-              "${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${COMMIT_HASH}"
-            )
-
-            # 可选标签：仅当CNB_TAG_NAME非空时添加
+            # 构建docker build参数，使用--tag传递每个标签
+            build_args=""
+            # 必选标签：latest
+            build_args="${build_args} --tag ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest"
+            # 必选标签：commit哈希
+            build_args="${build_args} --tag ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${COMMIT_HASH}"
+            # 可选标签：CNB_TAG_NAME非空时添加
             if [ -n "${CNB_TAG_NAME}" ]; then
-              tags+=("${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME}")
+              build_args="${build_args} --tag ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME}"
             fi
 
-            # 执行构建（展开标签数组）
+            # 执行构建命令
             docker build \
               --build-arg BUILD_TIME="${BUILD_TIME}" \
               --build-arg COMMIT_HASH="${COMMIT_HASH}" \
               -f build/docker/Dockerfile \
-              "${tags[@]}" .
+              ${build_args} \
+              .
 
         - name: 推送Docker镜像
           script: |
+            #!/bin/bash
+            set -e
+
             # 推送必选标签
             docker push ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest
             docker push ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${COMMIT_HASH}
