@@ -45,11 +45,11 @@ $: # $匹配所有tag推送事件（tag不属于具体分支，使用兜底匹�
               build_args="${build_args} --tag ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME}"
             fi
 
-            # 执行构建命令
+            # 执行构建命令，使用fullstack镜像（包含所有安全工具）
             docker build \
               --build-arg BUILD_TIME="${BUILD_TIME}" \
               --build-arg COMMIT_HASH="${COMMIT_HASH}" \
-              -f build/docker/Dockerfile \
+              -f build/docker/Dockerfile.fullstack \
               ${build_args} \
               .
 
