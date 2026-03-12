@@ -1,9 +1,7 @@
 # Osmedeus Docker 构建工作流
-main:
-  push:
-    # 触发条件：仅打tag推送时执行
-    - if: [ -n "$CNB_TAG_NAME" ]
-      name: 构建Osmedeus Docker镜像
+$: # $匹配所有tag推送事件（tag不属于具体分支，使用兜底匹配）
+  tag_push: # tag推送事件，区别于普通分支的push事件
+    - name: 构建Osmedeus Docker镜像
       # 配置构建节点资源
       runner:
         tags: cnb:arch:amd64
