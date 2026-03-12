@@ -9,48 +9,42 @@ $: # $匹配所有tag推送事件（tag不属于具体分支，使用兜底匹�
       # 启用docker服务，自动注入docker cli和dind环境
       services:
         - docker
-      # 使用docker官方镜像作为构建环境
-      docker:
-        image: docker:latest
+      # 全局环境变量
+      env:
+        LATEST_IMAGE: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest
+        RELEASE_IMAGE: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME}
       stages:
         - name: 打印构建信息
           script: |
             echo "🔨 开始构建 Osmedeus Docker 镜像"
             echo "Tag名称: ${CNB_TAG_NAME}"
-            echo "Commit哈希: ${CNB_COMMIT_SHA}"
+            echo "Commit哈希: ${CNB_COMMIT_SHORT}"
             echo "镜像仓库: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
+
+        - name: 登录Docker制品库
+          # CNB官方最佳实践：使用内置环境变量自动登录制品库
+          script: docker login -u ${CNB_TOKEN_USER_NAME} -p "${CNB_TOKEN}" ${CNB_DOCKER_REGISTRY}
 
         - name: 构建Docker镜像
           script: |
-            # 显式使用bash执行
             #!/bin/bash
             set -e
 
             BUILD_TIME=$(date +%Y-%m-%dT%H:%M:%S%z)
-            COMMIT_HASH=$(git rev-parse --short HEAD)
+            COMMIT_HASH=${CNB_COMMIT_SHORT}
 
             # 打印环境变量便于排查
-            echo "CNB_TAG_NAME: ${CNB_TAG_NAME}"
-            echo "CNB_REPO_SLUG_LOWERCASE: ${CNB_REPO_SLUG_LOWERCASE}"
-            echo "CNB_DOCKER_REGISTRY: ${CNB_DOCKER_REGISTRY}"
+            echo "LATEST_IMAGE: ${LATEST_IMAGE}"
+            echo "RELEASE_IMAGE: ${RELEASE_IMAGE}"
+            echo "COMMIT_HASH: ${COMMIT_HASH}"
 
-            # 构建docker build参数，使用--tag传递每个标签
-            build_args=""
-            # 必选标签：latest
-            build_args="${build_args} --tag ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest"
-            # 必选标签：commit哈希
-            build_args="${build_args} --tag ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${COMMIT_HASH}"
-            # 可选标签：CNB_TAG_NAME非空时添加
-            if [ -n "${CNB_TAG_NAME}" ]; then
-              build_args="${build_args} --tag ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME}"
-            fi
-
-            # 执行构建命令，使用fullstack镜像（包含所有安全工具）
+            # 执行构建命令
             docker build \
               --build-arg BUILD_TIME="${BUILD_TIME}" \
               --build-arg COMMIT_HASH="${COMMIT_HASH}" \
               -f build/docker/Dockerfile.fullstack \
-              ${build_args} \
+              -t ${LATEST_IMAGE} \
+              -t ${RELEASE_IMAGE} \
               .
 
         - name: 推送Docker镜像
@@ -58,21 +52,15 @@ $: # $匹配所有tag推送事件（tag不属于具体分支，使用兜底匹�
             #!/bin/bash
             set -e
 
-            # 推送必选标签
-            docker push ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest
-            docker push ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${COMMIT_HASH}
-
-            # 仅当CNB_TAG_NAME非空时推送对应标签
-            if [ -n "${CNB_TAG_NAME}" ]; then
-              docker push ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME}
-            fi
+            # 推送镜像标签 使用全局变量简化命令）
+            docker push ${LATEST_IMAGE}
+            docker push ${RELEASE_IMAGE}
 
         - name: 构建完成
           script: |
             echo "✅ Docker镜像构建并推送成功！"
             echo "=================================="
-            echo "最新版本镜像: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest"
-            echo "版本标签镜像: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME}"
-            echo "Commit哈希镜像: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${COMMIT_HASH}"
+            echo "最新版本镜像: ${LATEST_IMAGE}"
+            echo "版本标签镜像: ${RELEASE_IMAGE}"
             echo "=================================="
 
