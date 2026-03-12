@@ -25,22 +25,39 @@ $: # $匹配所有tag推送事件（tag不属于具体分支，使用兜底匹�
             BUILD_TIME=$(date +%Y-%m-%dT%H:%M:%S%z)
             COMMIT_HASH=$(git rev-parse --short HEAD)
 
-            # 多标签构建：latest + 当前tag版本 + commit哈希
+            # 打印环境变量便于排查
+            echo "CNB_TAG_NAME: ${CNB_TAG_NAME}"
+            echo "CNB_REPO_SLUG_LOWERCASE: ${CNB_REPO_SLUG_LOWERCASE}"
+            echo "CNB_DOCKER_REGISTRY: ${CNB_DOCKER_REGISTRY}"
+
+            # 初始化必选标签（latest + commit哈希）
+            tags=(
+              "${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest"
+              "${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${COMMIT_HASH}"
+            )
+
+            # 可选标签：仅当CNB_TAG_NAME非空时添加
+            if [ -n "${CNB_TAG_NAME}" ]; then
+              tags+=("${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME}")
+            fi
+
+            # 执行构建（展开标签数组）
             docker build \
-              --build-arg BUILD_TIME=${BUILD_TIME} \
-              --build-arg COMMIT_HASH=${COMMIT_HASH} \
+              --build-arg BUILD_TIME="${BUILD_TIME}" \
+              --build-arg COMMIT_HASH="${COMMIT_HASH}" \
               -f build/docker/Dockerfile \
-              -t ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest \
-              -t ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME} \
-              -t ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${COMMIT_HASH} \
-              .
+              "${tags[@]}" .
 
         - name: 推送Docker镜像
           script: |
-            # CNB自动完成镜像仓库登录，无需手动配置凭证
+            # 推送必选标签
             docker push ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest
-            docker push ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME}
             docker push ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${COMMIT_HASH}
+
+            # 仅当CNB_TAG_NAME非空时推送对应标签
+            if [ -n "${CNB_TAG_NAME}" ]; then
+              docker push ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME}
+            fi
 
         - name: 构建完成
           script: |
