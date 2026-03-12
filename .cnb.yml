@@ -1,68 +1,46 @@
 name: Osmedeus Docker 构建工作流
 
-# 触发条件：代码提交到 osm-v5 分支时触发
+# 触发条件：打tag时才触发构建，支持所有格式的tag
 trigger:
   push:
-    branches:
-      - osm-v5
-
-# 全局环境变量（可在构建时自定义覆盖）
-env:
-  DOCKER_REGISTRY: registry.cnb.cool
-  DOCKER_IMAGE_NAME: xscan/hscan/osmedeus
-  DOCKER_IMAGE_TAG: latest
-  # 可选：自定义构建参数
-  BUILD_EXTRA_ARGS: ""
+    tags:
+      - "*"
 
 # 构建阶段
-stages:
-  - name: 构建Docker镜像
-    runs-on: docker
-    steps:
-      # 检出代码
-      - name: 检出代码
-        uses: actions/checkout@v3
-        with:
-          fetch-depth: 0
+main:
+  push:
+    - services:
+        - docker
+      stages:
+        - name: 检出代码
+          script: |
+            git fetch --tags
+            echo "当前构建Tag: ${CNB_TAG_NAME}"
+            echo "Commit哈希: ${CNB_COMMIT_SHA}"
 
-      # 构建Docker镜像
-      - name: 构建Osmedeus镜像
-        run: |
-          BUILD_TIME=$(date +%Y-%m-%dT%H:%M:%S%z)
-          COMMIT_HASH=$(git rev-parse --short HEAD)
+        - name: docker build
+          script: |
+            BUILD_TIME=$(date +%Y-%m-%dT%H:%M:%S%z)
+            COMMIT_HASH=$(git rev-parse --short HEAD)
 
-          docker build \
-            --build-arg BUILD_TIME=${BUILD_TIME} \
-            --build-arg COMMIT_HASH=${COMMIT_HASH} \
-            ${BUILD_EXTRA_ARGS} \
-            -f build/docker/Dockerfile \
-            -t ${DOCKER_REGISTRY}/${DOCKER_IMAGE_NAME}:${DOCKER_IMAGE_TAG} \
-            -t ${DOCKER_REGISTRY}/${DOCKER_IMAGE_NAME}:${COMMIT_HASH} \
-            .
+            # 构建镜像，同时打两个标签：latest和当前tag名
+            docker build \
+              --build-arg BUILD_TIME=${BUILD_TIME} \
+              --build-arg COMMIT_HASH=${COMMIT_HASH} \
+              -f build/docker/Dockerfile \
+              -t ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest \
+              -t ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME} \
+              .
 
-      # 登录cnb镜像仓库
-      - name: 登录镜像仓库
-        uses: docker/login-action@v2
-        with:
-          registry: ${DOCKER_REGISTRY}
-          username: ${CI_REGISTRY_USER}
-          password: ${CI_REGISTRY_PASSWORD}
+        - name: docker push
+          script: |
+            # 推送两个标签
+            docker push ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest
+            docker push ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME}
 
-      # 推送镜像到制品仓库
-      - name: 推送Docker镜像
-        run: |
-          docker push ${DOCKER_REGISTRY}/${DOCKER_IMAGE_NAME}:${DOCKER_IMAGE_TAG}
-          docker push ${DOCKER_REGISTRY}/${DOCKER_IMAGE_NAME}:${COMMIT_HASH}
+        - name: 构建结果通知
+          script: |
+            echo "✅ Docker镜像构建并推送成功"
+            echo "镜像地址1: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest"
+            echo "镜像地址2: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME}"
 
-      # 输出构建结果
-      - name: 构建完成
-        run: |
-          echo "✅ Docker镜像构建并推送成功"
-          echo "镜像地址: ${DOCKER_REGISTRY}/${DOCKER_IMAGE_NAME}:${DOCKER_IMAGE_TAG}"
-          echo "版本标签: ${COMMIT_HASH}"
-
-# 自定义环境变量配置说明
-# 可在cnb平台的项目设置中添加以下变量来覆盖默认配置：
-# 1. DOCKER_IMAGE_TAG: 自定义镜像标签，默认 latest
-# 2. BUILD_EXTRA_ARGS: 额外的docker build参数，比如--no-cache等
-# 3. 若需要安装更多二进制工具，可以在Dockerfile中修改第51行的install binary命令
