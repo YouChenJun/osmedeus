@@ -1,46 +1,55 @@
-name: Osmedeus Docker 构建工作流
-
-# 触发条件：打tag时才触发构建，支持所有格式的tag
-trigger:
-  push:
-    tags:
-      - "*"
-
-# 构建阶段
+# Osmedeus Docker 构建工作流
 main:
   push:
-    - services:
+    # 触发条件：仅打tag推送时执行
+    - if: [ -n "$CNB_TAG_NAME" ]
+      name: 构建Osmedeus Docker镜像
+      # 配置构建节点资源
+      runner:
+        tags: cnb:arch:amd64
+        cpus: 4
+      # 启用docker服务，自动注入docker cli和dind环境
+      services:
         - docker
+      # 使用docker官方镜像作为构建环境
+      docker:
+        image: docker:latest
       stages:
-        - name: 检出代码
+        - name: 打印构建信息
           script: |
-            git fetch --tags
-            echo "当前构建Tag: ${CNB_TAG_NAME}"
+            echo "🔨 开始构建 Osmedeus Docker 镜像"
+            echo "Tag名称: ${CNB_TAG_NAME}"
             echo "Commit哈希: ${CNB_COMMIT_SHA}"
+            echo "镜像仓库: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}"
 
-        - name: docker build
+        - name: 构建Docker镜像
           script: |
             BUILD_TIME=$(date +%Y-%m-%dT%H:%M:%S%z)
             COMMIT_HASH=$(git rev-parse --short HEAD)
 
-            # 构建镜像，同时打两个标签：latest和当前tag名
+            # 多标签构建：latest + 当前tag版本 + commit哈希
             docker build \
               --build-arg BUILD_TIME=${BUILD_TIME} \
               --build-arg COMMIT_HASH=${COMMIT_HASH} \
               -f build/docker/Dockerfile \
               -t ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest \
               -t ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME} \
+              -t ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${COMMIT_HASH} \
               .
 
-        - name: docker push
+        - name: 推送Docker镜像
           script: |
-            # 推送两个标签
+            # CNB自动完成镜像仓库登录，无需手动配置凭证
             docker push ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest
             docker push ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME}
+            docker push ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${COMMIT_HASH}
 
-        - name: 构建结果通知
+        - name: 构建完成
           script: |
-            echo "✅ Docker镜像构建并推送成功"
-            echo "镜像地址1: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest"
-            echo "镜像地址2: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME}"
+            echo "✅ Docker镜像构建并推送成功！"
+            echo "=================================="
+            echo "最新版本镜像: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:latest"
+            echo "版本标签镜像: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${CNB_TAG_NAME}"
+            echo "Commit哈希镜像: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}:${COMMIT_HASH}"
+            echo "=================================="
 
