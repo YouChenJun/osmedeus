@@ -59,8 +59,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # 创建Python和Node软链接
 RUN ln -sf /usr/bin/python3 /usr/bin/python && \
-    ln -sf /usr/bin/pip3 /usr/bin/pip && \
-    ln -sf /usr/bin/nodejs /usr/bin/node
+    ln -sf /usr/bin/pip3 /usr/bin/pip
 
 # 配置Go环境
 ENV PATH="/root/go/bin:${PATH}"
